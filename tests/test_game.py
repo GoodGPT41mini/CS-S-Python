@@ -9,6 +9,19 @@ class GameTests(unittest.TestCase):
             for site in SITES:
                 self.assertTrue(pathfind(spawn, site), (spawn, site))
 
+    def test_courtyard_has_open_routes_and_connected_floor(self):
+        # A broad central courtyard must remain open rather than becoming a maze.
+        for z in (5, 6, 13, 16):
+            self.assertGreaterEqual(sum(tile == 0 for tile in GRID[z]), 20)
+        for z, row in enumerate(GRID):
+            for x, tile in enumerate(row):
+                if tile == 0 and (x, z) != (2, 9):
+                    self.assertTrue(pathfind(T_SPAWNS[0], (x + .5, z + .5)), (x, z))
+
+    def test_first_round_has_equal_bot_equipment(self):
+        game = Game(4)
+        self.assertTrue(all(actor.weapon == 'pistol' for actor in game.actors))
+
     def test_paths_do_not_cross_walls(self):
         route = pathfind(T_SPAWNS[0], SITES[0])
         self.assertTrue(route)
@@ -61,8 +74,8 @@ class GameTests(unittest.TestCase):
         self.assertGreater(g.bomb_timer, 34)
 
     def test_walls_block_visibility(self):
-        self.assertFalse(visible(8.5, 6.5, 10.5, 6.5))
-        self.assertTrue(visible(8.5, 4.5, 10.5, 4.5))
+        self.assertFalse(visible(12.5, 9.5, 17.5, 9.5))
+        self.assertTrue(visible(12.5, 6.5, 17.5, 6.5))
 
     def test_bomb_ends_round_after_all_attackers_dead(self):
         g=Game(2); g.bomb=SITES[0]; g.bomb_timer=.02

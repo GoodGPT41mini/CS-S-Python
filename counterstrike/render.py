@@ -1,11 +1,12 @@
 """Actual OpenGL geometry renderer. All artwork is generated in code."""
 import math
+import random
 import pygame
 from OpenGL.GL import *
 from .game import GRID, WIDTH, HEIGHT, SITES, WEAPONS
 
 
-def box(x1, y1, z1, x2, y2, z2, color):
+def box(x1, y1, z1, x2, y2, z2, color, textured=False):
     # Independently shaded faces give a readable, deliberately stylised 3D world.
     faces = [((0, 1, 0), 1.08, ((x1,y2,z1),(x1,y2,z2),(x2,y2,z2),(x2,y2,z1))),
              ((0, 0, 1), .82, ((x1,y1,z2),(x2,y1,z2),(x2,y2,z2),(x1,y2,z2))),
@@ -16,7 +17,9 @@ def box(x1, y1, z1, x2, y2, z2, color):
     glBegin(GL_QUADS)
     for normal, shade, vertices in faces:
         glColor3f(*(min(1, c * shade) for c in color)); glNormal3f(*normal)
-        for v in vertices: glVertex3f(*v)
+        for uv, v in zip(((0,0), (1,0), (1,1), (0,1)), vertices):
+            if textured: glTexCoord2f(*uv)
+            glVertex3f(*v)
     glEnd()
 
 
@@ -37,57 +40,168 @@ class Renderer:
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE)
-        glClearColor(.48, .65, .74, 1)
+        glClearColor(.56, .68, .73, 1)
+        self.wall_texture = self.make_texture('wall')
+        self.ground_texture = self.make_texture('ground')
+        self.wood_texture = self.make_texture('wood')
         self.world = glGenLists(1)
         glNewList(self.world, GL_COMPILE)
         self.build_world()
         glEndList()
 
+    def make_texture(self, kind):
+        # Original materials drawn locally; no game resources are loaded.
+        rng = random.Random({'wall': 14, 'ground': 32, 'wood': 78}[kind])
+        surface = pygame.Surface((128, 128))
+        base = {'wall': 204, 'ground': 192, 'wood': 190}[kind]
+        surface.fill((base, base, base))
+        for _ in range(3500):
+            x, y = rng.randrange(128), rng.randrange(128)
+            v = max(100, min(255, base + rng.randrange(-30, 26)))
+            surface.set_at((x, y), (v, v, v))
+        if kind == 'wall':
+            for y in range(0, 128, 32):
+                pygame.draw.line(surface, (149,149,149), (0,y), (127,y), 2)
+                for x in range(-32 if y % 64 else 0, 128, 64):
+                    pygame.draw.line(surface, (157,157,157), (x,y), (x,y+31), 2)
+        elif kind == 'ground':
+            for y in (0, 64): pygame.draw.line(surface,(160,160,160),(0,y),(127,y),2)
+            for x in (0, 64): pygame.draw.line(surface,(160,160,160),(x,0),(x,127),2)
+            for _ in range(40):
+                x,y=rng.randrange(128),rng.randrange(128)
+                pygame.draw.line(surface,(175,175,175),(x,y),(x+rng.randrange(2,7),y+1),1)
+        else:
+            for y in range(0,128,26):
+                pygame.draw.line(surface,(115,115,115),(0,y),(127,y),3)
+            for _ in range(35):
+                y=rng.randrange(128); x=rng.randrange(110)
+                pygame.draw.line(surface,(153,153,153),(x,y),(x+rng.randrange(5,19),y),1)
+        tex = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, tex)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 128, 128, 0, GL_RGB, GL_UNSIGNED_BYTE,
+                     pygame.image.tostring(surface, 'RGB', True))
+        return tex
+
     def build_world(self):
-        # Tile geometry, not a billboard or a raycast. Walls have real height and depth.
-        box(-10, -.22, -10, WIDTH + 10, -.02, HEIGHT + 10, (.48,.43,.34))
+        box(-10, -.24, -10, WIDTH+10, -.03, HEIGHT+10, (.43,.42,.37))
+        glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, self.ground_texture)
         for z in range(HEIGHT):
             for x in range(WIDTH):
-                tile = GRID[z][x]
-                if tile == 1:
-                    variation = ((x * 17 + z * 11) % 7) * .006
-                    box(x, 0, z, x+1, 3.4, z+1, (.60+variation,.53+variation,.41+variation))
-                    # Top coping, and horizontal masonry bands.
-                    box(x, 3.27, z, x+1, 3.4, z+1, (.42,.38,.32))
-                    box(x, .62, z, x+1, .68, z+1, (.47,.42,.34))
-                elif tile == 2:
-                    box(x+.05, 0, z+.05, x+.95, 1.15, z+.95, (.36,.29,.20))
-                    box(x+.03, .95, z+.03, x+.97, 1.04, z+.97, (.20,.17,.13))
-                elif (x+z) % 2 == 0:
-                    box(x, -.018, z, x+1, -.01, z+1, (.51,.46,.37))
-        # Site paint consists of flat geometry on the floor.
+                v = ((x * 7 + z * 13) % 6) * .009
+                box(x,-.025,z,x+1,-.015,z+1,(.70+v,.67+v,.59+v),True)
+        glBindTexture(GL_TEXTURE_2D, self.wall_texture)
+        for z in range(HEIGHT):
+            for x in range(WIDTH):
+                if GRID[z][x] != 1: continue
+                boundary = x in (0, WIDTH-1) or z in (0, HEIGHT-1)
+                color = (.63,.59,.51) if boundary else (.72,.67,.56)
+                box(x,0,z,x+1,3.4,z+1,color,True)
+        glDisable(GL_TEXTURE_2D)
+        for z in range(1, HEIGHT-1):
+            for x in range(1, WIDTH-1):
+                if GRID[z][x] == 1:
+                    # Windows appear only on exterior faces, never on touching blocks.
+                    if GRID[z+1][x] == 0: self.window(x,z,'south')
+                    if GRID[z-1][x] == 0: self.window(x,z,'north')
+                    if GRID[z][x+1] == 0: self.window(x,z,'east')
+                    if GRID[z][x-1] == 0: self.window(x,z,'west')
+                    box(x,3.30,z,x+1,3.43,z+1,(.46,.43,.37))
+                elif GRID[z][x] == 2:
+                    self.crate(x,z)
+        # Site markings: broad rings, visible from the air and as ground paint.
         for sx, sz in SITES:
-            box(sx-.75, .005, sz-.75, sx+.75, .014, sz+.75, (.65,.22,.15))
-            box(sx-.58, .016, sz-.58, sx+.58, .02, sz+.58, (.51,.46,.37))
-            box(sx-.07, .023, sz-.5, sx+.07, .027, sz+.5, (.7,.24,.16))
-            box(sx-.5, .023, sz-.07, sx+.5, .027, sz+.07, (.7,.24,.16))
+            glColor3f(.65,.22,.15)
+            glBegin(GL_QUAD_STRIP)
+            for i in range(33):
+                angle = i * math.tau / 32
+                for radius in (.83,.72):
+                    glVertex3f(sx+math.cos(angle)*radius,.005,sz+math.sin(angle)*radius)
+            glEnd()
+            box(sx-.07,.006,sz-.48,sx+.07,.011,sz+.48,(.67,.23,.16))
+            box(sx-.48,.006,sz-.07,sx+.48,.011,sz+.07,(.67,.23,.16))
+
+    def window(self, x, z, side):
+        # Flush glass panels and lintels are decoration on collision-solid buildings.
+        frame=(.29,.28,.25); glass=(.25,.34,.36); shine=(.40,.48,.47)
+        if side in ('north','south'):
+            edge = z-.014 if side == 'north' else z+1+.014
+            box(x+.15,1.65,edge-.012,x+.85,2.58,edge+.012,frame)
+            box(x+.20,1.71,edge-.023,x+.80,2.52,edge+.023,glass)
+            box(x+.48,1.70,edge-.03,x+.52,2.53,edge+.03,frame)
+            box(x+.22,2.36,edge-.032,x+.34,2.39,edge+.032,shine)
+            box(x+.09,2.62,edge-.045,x+.91,2.69,edge+.045,(.53,.50,.43))
+        else:
+            edge = x-.014 if side == 'west' else x+1+.014
+            box(edge-.012,1.65,z+.15,edge+.012,2.58,z+.85,frame)
+            box(edge-.023,1.71,z+.20,edge+.023,2.52,z+.80,glass)
+            box(edge-.03,1.70,z+.48,edge+.03,2.53,z+.52,frame)
+            box(edge-.032,2.36,z+.22,edge+.032,2.39,z+.34,shine)
+            box(edge-.045,2.62,z+.09,edge+.045,2.69,z+.91,(.53,.50,.43))
+
+    def crate(self, x, z):
+        glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,self.wood_texture)
+        box(x+.05,0,z+.05,x+.95,1.13,z+.95,(.55,.40,.25),True)
+        glDisable(GL_TEXTURE_2D)
+        for y in (.16,.91):
+            box(x+.03,y,z+.03,x+.97,y+.08,z+.97,(.30,.23,.17))
+        for xx in (.16,.78):
+            box(x+xx,.02,z+.025,x+xx+.06,1.12,z+.975,(.37,.27,.18))
+        for zz in (.16,.78):
+            box(x+.025,.02,z+zz,x+.975,1.12,z+zz+.06,(.37,.27,.18))
 
     def actor(self, a, now):
         glPushMatrix(); glTranslatef(a.x, 0, a.z); glRotatef(-math.degrees(a.yaw), 0, 1, 0)
-        uniform = (.21,.31,.38) if a.team == 'CT' else (.40,.34,.23)
-        trousers = (.16,.19,.21) if a.team == 'CT' else (.29,.27,.23)
-        skin = (.67,.50,.37)
-        box(-.18, 0, -.19, .18, .11, -.02, (.12,.12,.11))
-        box(-.18, 0, .02, .18, .11, .19, (.12,.12,.11))
-        box(-.14, .1, -.17, .14, .78, -.025, trousers)
-        box(-.14, .1, .025, .14, .78, .17, trousers)
-        box(-.20, .75, -.24, .20, 1.35, .24, uniform)
-        box(.12, .86, -.22, .24, 1.22, .22, (.13,.15,.15))  # vest
-        box(-.13, 1.35, -.16, .13, 1.63, .16, skin)
-        box(-.16, 1.57, -.19, .16, 1.72, .19, uniform)
-        box(-.12, .89, -.33, .14, 1.29, -.21, uniform)
-        box(-.12, .89, .21, .14, 1.29, .33, uniform)
-        box(.10, .99, -.25, .48, 1.08, -.15, (.12,.12,.11))
+        uniform = (.22,.31,.35) if a.team == 'CT' else (.43,.37,.28)
+        trousers = (.17,.21,.22) if a.team == 'CT' else (.31,.29,.25)
+        skin = (.67,.50,.37); dark=(.12,.14,.14)
+        # Jointed legs swing around the hips while moving.
+        stride = math.sin(a.walk_phase) * 21 if a.moving else 0
+        for side, swing in ((-1,stride),(1,-stride)):
+            glPushMatrix(); glTranslatef(0,.76,side*.105); glRotatef(swing,0,0,1)
+            box(-.105,-.68,-.075,.105,0,.075,trousers)
+            box(-.12,-.75,-.085,.20,-.64,.085,(.12,.12,.11))
+            box(.08,-.42,-.08,.13,-.27,.08,(.27,.28,.26))
+            glPopMatrix()
+        box(-.20,.72,-.23,.20,1.34,.23,uniform)
+        box(-.22,.82,-.24,.23,1.23,.24,(.17,.20,.19))
+        box(-.25,.91,-.20,-.20,1.27,.20,(.23,.26,.24))  # pack
+        for zz in (-.15, -.03, .09):
+            box(.22,.85,zz,.27,1.05,zz+.09,(.31,.32,.27))
+        box(-.13,1.34,-.14,.13,1.60,.14,skin)
+        box(-.16,1.53,-.18,.16,1.72,.18,uniform)
+        box(.12,1.47,-.145,.17,1.55,.145,dark)  # visor
+        # Arms extend toward the weapon instead of hanging as vertical blocks.
+        for side in (-1,1):
+            glPushMatrix(); glTranslatef(.0,1.25,side*.27); glRotatef(-38,0,0,1)
+            box(-.10,-.36,-.08,.10,0,.08,uniform)
+            box(-.10,-.39,-.085,.10,-.30,.085,(.20,.22,.20))
+            glPopMatrix()
+        box(.06,1.02,-.09,.57,1.11,.09,dark)
+        box(.36,1.07,-.045,.68,1.12,.045,(.17,.18,.17))
+        box(.18,.90,-.06,.28,1.03,.06,dark)
         glPopMatrix()
+
+    def sky(self):
+        glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0,1,0,1,-1,1)
+        glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity()
+        glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
+        glBegin(GL_QUADS)
+        glColor3f(.72,.78,.76); glVertex2f(0,0); glVertex2f(1,0)
+        glColor3f(.36,.53,.63); glVertex2f(1,1); glVertex2f(0,1)
+        glEnd()
+        glEnable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST)
+        glPopMatrix(); glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW)
 
     def draw(self, game, yaw, pitch, eye_height, paused, buy_menu, scoreboard, elapsed, muzzle):
         w,h = self.width,self.height
         glViewport(0,0,w,h); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        self.sky()
+        glEnable(GL_FOG); glFogi(GL_FOG_MODE, GL_LINEAR)
+        glFogfv(GL_FOG_COLOR, (.72,.78,.76,1)); glFogf(GL_FOG_START, 22); glFogf(GL_FOG_END, 55)
         glMatrixMode(GL_PROJECTION); glLoadIdentity(); perspective(75, w/h, .05, 90)
         glMatrixMode(GL_MODELVIEW); glLoadIdentity()
         p = game.player
@@ -106,6 +220,7 @@ class Renderer:
             box(x-.16,.03,z-.12,x+.16,.17,z+.12,(.13,.13,.12))
             color = (1,.05,.02) if int(elapsed*4)%2 else (.3,.02,.01)
             box(x-.04,.17,z-.04,x+.04,.20,z+.04,color)
+        glDisable(GL_FOG)
         if p.alive: self.weapon(p.weapon, muzzle)
         self.draw_hud(game, paused, buy_menu, scoreboard, elapsed)
 

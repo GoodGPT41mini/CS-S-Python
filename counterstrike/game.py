@@ -22,19 +22,18 @@ def make_map():
         for x in range(WIDTH):
             if x in (0, WIDTH - 1) or z in (0, HEIGHT - 1):
                 grid[z][x] = 1
-    # Buildings, walls and gaps form three connected lanes.
-    for x in (9, 19):
-        for z in range(1, HEIGHT - 1):
-            if z not in (3, 4, 10, 11, 16, 17):
-                grid[z][x] = 1
-    for x1, z1, x2, z2 in [(3, 5, 5, 7), (3, 14, 5, 16), (12, 1, 15, 2),
-                            (12, 7, 15, 8), (12, 13, 15, 14), (12, 19, 15, 20),
-                            (23, 6, 25, 7), (23, 13, 25, 14), (26, 9, 27, 11)]:
+    # A courtyard with buildings around the edges and a central warehouse.
+    # Blocks are separated by broad routes, rather than full-height dividing walls.
+    for x1, z1, x2, z2 in [(1, 1, 6, 4), (1, 17, 6, 20),
+                            (10, 1, 15, 3), (10, 18, 15, 20),
+                            (25, 1, 28, 5), (25, 16, 28, 20),
+                            (13, 8, 16, 11), (23, 6, 25, 7), (23, 14, 25, 15)]:
         for z in range(z1, z2 + 1):
             for x in range(x1, x2 + 1):
                 grid[z][x] = 1
-    # Small solid cover.
-    for x, z in [(7, 3), (7, 17), (16, 4), (16, 16), (21, 9), (21, 12), (25, 3), (25, 17)]:
+    # Separate cover gives players choices without partitioning the map.
+    for x, z in [(6, 7), (6, 14), (9, 9), (9, 12), (18, 5), (18, 15),
+                 (20, 10), (21, 12), (21, 3), (21, 18), (26, 10)]:
         grid[z][x] = 2
     return grid
 
@@ -102,6 +101,8 @@ class Actor:
     reaction: float = 0.0
     kills: int = 0
     deaths: int = 0
+    walk_phase: float = 0.0
+    moving: bool = False
 
     def equip(self, weapon):
         self.weapon = weapon
@@ -117,6 +118,7 @@ class Actor:
         return False
 
     def tick(self, dt):
+        self.moving = False
         self.cooldown = max(0, self.cooldown - dt)
         if self.reload_left:
             self.reload_left = max(0, self.reload_left - dt)
@@ -125,8 +127,13 @@ class Actor:
                 self.ammo += n; self.reserve -= n
 
     def move(self, dx, dz):
+        old_x, old_z = self.x, self.z
         if can_move(self.x + dx, self.z): self.x += dx
         if can_move(self.x, self.z + dz): self.z += dz
+        distance = math.hypot(self.x - old_x, self.z - old_z)
+        if distance > 1e-5:
+            self.walk_phase += distance * 8
+            self.moving = True
 
 
 class Game:
@@ -157,7 +164,7 @@ class Game:
                 a = Actor(names[i], team, x, z, player=team == 'CT' and i == 0,
                           yaw=math.pi if team == 'CT' else 0)
                 a.kills, a.deaths = previous.get(a.name, (0, 0))
-                if not a.player and (self.round_number > 1 or team == 'T'):
+                if not a.player and self.round_number > 1:
                     a.equip('rifle' if i % 2 == 0 else 'smg')
                 self.actors.append(a)
         self.time_left = ROUND_TIME
